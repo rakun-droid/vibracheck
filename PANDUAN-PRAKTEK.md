@@ -86,3 +86,26 @@ Buka `laporan-pkl.md`, cetak, atau "Save as Word/Google Docs".
 
 Catatan harian yang jadi dasar laporan ada di:
 `~/.local/share/vibracheck/catatan.log` (dan `baseline.json`).
+---
+
+## Kalau sudah punya rekaman mesin (pernah alat belajar)
+
+Tanpa pelatihan, alat cuma bisa bilang HIJAU/KUNING/MERAH.
+Dengan rekaman, alat bisa juga bilang **jenis** kerusaknya.
+
+```
+1. python -m vibracheck data tambah berkas.csv --label normal --rpm 1750
+2. python -m vibracheck data list          ← cek apa yang masih kurang
+3. python -m vibracheck latih
+4. python -m vibracheck cek-csv rekaman.csv --rpm 1750
+```
+
+Tiga hal yang bikin hasil ngawur kalau lupa:
+
+- **satuan** — default `--satuan g` (pdefault ponsel/ESP32). Kalau berkasmu
+  m/s² pakai `--satuan ms2`. Campur satuan aman, karena dinormalkan.
+- **sample rate** — kalau berkas ada kolom waktu (`time,ax,ay,az`), fs
+  terdeteksi sendiri. Kalau tidak ada, isi `--fs 1000` (atau angka yang tepat).
+- **jenis kerusakan yang belum pernah direkam** → alat jawab **`tidak-dikenal`**
+  (jujur: "belum pernah lihat ini"), bukan menebak nama lain. Kalau itu
+  benar-benar terjadi di mesinmu, rekam & labeli, lalu `latih` lagi.

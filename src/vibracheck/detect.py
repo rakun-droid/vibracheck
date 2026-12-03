@@ -57,6 +57,20 @@ class Reading:
         )
 
 
+# --- kebijakan jujur model ---------------------------------------------------
+# Model Gaussian NB SELALU memilih kelas terbaik dari yang pernah dilatih.
+# Kalau mesin mengalami kerusakan yang belum pernah direkam, dia tetap akan
+# menyebut nama kelas lain dengan percaya diri — itu menyesatkan. Karena itu
+# ada ambang: kalau getaran "jauh" dari semua kelas yang dilatih, alat bilang
+# TIDAK DIKENAL dan mengajak merekam kondisi itu, bukan mengarang.
+#
+# 25 dipilih dari percobaan: kelas yang dilatih berjarak 5–11, sedangkan
+# kerusakan yang belum pernah dilihat jaraknya 39.
+AMBANG_JARAK = 25.0
+
+TIDAK_DIKENAL = "tidak-dikenal"
+
+
 def analyze(
     signal: np.ndarray,
     fs: float,
@@ -72,8 +86,25 @@ def analyze(
         fault = "normal" if zone(feats["rms_velocity_mm_s"]) in ("A", "B") else "unknown"
         return Reading(fault, 0.0, float(feats["rms_velocity_mm_s"]), summary["iso_zone"], notes)  # type: ignore[arg-type]
     res = model.predict(signal, fs, rpm)
+    fault = str(res["fault"])
+    conf = float(res["confidence"])  # type: ignore[arg-type]
+    jarak = float(res.get("jarak", 0.0) or 0.0)
+
+    if jarak > AMBANG_JARAK:
+        # jujur: getaran ini tidak mirip rekaman mana pun yang dilatih
+        fault = TIDAK_DIKENAL
+        notes = [
+            f"getaran ini jaraknya {jarak:.0f} dari semua kondisi yang dilatih "
+            f"(ambang {AMBANG_JARAK:.0f}) — belum pernah direkam"
+        ] + notes
+    elif conf < 0.75 and res.get("runner_up"):
+        notes = [
+            f"model ragu antara '{fault}' dan '{res['runner_up']}' "
+            f"(keyakinan {conf:.0%}) — butuh rekaman lagi untuk memisahkan"
+        ] + notes
+
     return Reading(
-        res["fault"], res["confidence"], float(feats["rms_velocity_mm_s"]),
+        fault, conf, float(feats["rms_velocity_mm_s"]),
         summary["iso_zone"], notes,  # type: ignore[arg-type]
     )
 

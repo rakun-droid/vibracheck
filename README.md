@@ -186,6 +186,8 @@ src/vibracheck/
   iso10816.py    zona ISO 10816 & saran perbaikan
   lampu.py       status praktis 🟢 HIJAU / 🟡 KUNING / 🔴 MERAH (tanpa teori)
   baseline.py    rekam ukuran awal + bandingkan (verdict buruk/perhatikan/stabil)
+  rekaman.py     perekam & pembaca CSV + normalisasi satuan (inti data sendiri)
+  latih.py       latih model dari rekaman sendiri + evaluasi terpisah yang jujur
   perbaikan.py   checklist fisik per jenis kerusakan (bahasa tukang bengkel)
   laporan.py     generator laporan PKL markdown dari catatan harian
   simulate.py    simulasi 5 jenis kerusakan (tanpa hardware)
@@ -194,12 +196,51 @@ src/vibracheck/
   capture.py     baca dari ESP32 (opsional)
   report.py      laporan CSV + Markdown untuk guru PKL
   cli.py         perintah `python -m vibracheck …`
-tests/           49 tes: RMS, kurtosis, FFT, urutan zona ISO, ambang lampu,
-                 rasio baseline, checklist perbaikan, dan jaminan
-                 "mesin sehat tidak boleh dilaporkan rusak"
+tests/           73 tes: RMS, kurtosis, FFT, urutan zona ISO, ambang lampu,
+                 rasio baseline, checklist perbaikan, pembaca CSV (termasuk
+                 jaminan kolom waktu tidak ikut dihitung), pemisahan latih/uji,
+                 pesan "tidak-dikenal" untuk kerusakan yang belum dilatih, dan
+                 jaminan "mesin sehat tidak boleh dilaporkan rusak"
 firmware/        sketch Arduino ESP32 + MPU6050
 PANDUAN-PRAKTEK.md  satu halaman, bisa ditempel di dekat mesin
 ```
+
+## Melatih alat dengan data mesin KAMU SENDIRI (bagian paling penting)
+
+Model bawaan dilatih dari simulasi. Begitu kamu punya rekaman mesin asli,
+alat belajar dari mesin itu sendiri:
+
+```bash
+# 1. catat rekaman sebagai data latih
+python -m vibracheck data tambah berkas.csv --label normal --mesin 'Mesin CNC' --rpm 1750
+
+# ulangi untuk kondisi lain: unbalance, misalignment, bearing_fault, looseness
+
+# 2. lihat apa yang sudah ada & apa yang masih kurang
+python -m vibracheck data list
+
+# 3. latih
+python -m vibracheck latih
+
+# 4. pakai — analyze/bandingkan otomatis pakai modelmu sendiri
+python -m vibracheck cek-csv rekaman-baru.csv --rpm 1750
+python -m vibracheck model            # model aktif sekarang
+```
+
+Yang perlu diperhatikan supaya hasilnya tidak ngawur:
+
+| Hal | Penjelasan |
+|---|---|
+| **Kolom waktu** | Dideteksi otomatis & dilewati. Kalau tadi ikut dihitung sebagai sumbu, hasil jadi sampah. Kalau ada `time,ax,ay,az`, sample rate ikut terdeteksi sendiri. |
+| **Satuan** | `--satuan g` (default), `--satuan ms2`, atau `--satuan biar`. Semua dinormalkan ke m/s², campur satuan tetap aman. |
+| **Sumbu** | `--sumbu magnitudo` (default, gabungan 3 sumbu) atau `--sumbu <angka>` satu sumbu saja. |
+| **RPM** | Isi `--rpm` kalau tahu — fitur "harmonik putaran" jadi berguna. |
+| **Akurasi** | Dihitung dengan memisahkan **REKAMAN**, bukan potongan. Kalau sebuah label cuma punya 1 rekaman, alat bilang jujur "tidak bisa diuji terpisah". |
+| **Kerusakan baru** | Kalau getaran jauh dari semua kondisi yang dilatih, alat bilang **`tidak-dikenal`** — bukan mengarang nama kerusakan lain. |
+| **Simulasi vs data sendiri** | Setelah punya model sendiri, perintah `analyze --simulasi` tidak bisa dipercaya (skala beda). Pakai `cek-csv` dengan berkas sungguhan. |
+
+Dengan 1–2 label saja, **jangan pakai ML** — cukup `rekam` + `bandingkan`
+(perbandingan dengan ukuran awal), itu tidak butuh pelatihan sama sekali.
 
 ## Semua perintah
 
@@ -214,6 +255,13 @@ PANDUAN-PRAKTEK.md  satu halaman, bisa ditempel di dekat mesin
 | `bandingkan '<mesin>'` | **ukur lagi & lihat naik berapa %** |
 | `baseline` | daftar mesin yang sudah punya ukuran awal |
 | `perbaikan <fault>` | checklist fisik perbaikan |
+| `data tambah` | rekam sebuah CSV jadi data latih |
+| `data list` | lihat rekaman & apa yang masih kurang |
+| `data hapus` | buang satu rekaman |
+| `data rekam` | rekam langsung dari ESP32 (butuh hardware) |
+| `cek-csv` | analisa sebuah berkas rekaman pakai model aktif |
+| `latih` | latih model dari rekaman sendiri |
+| `model` | model aktif sekarang (dan `--pakai-simulasi` untuk kembali) |
 | `laporan` | **laporan PKL otomatis** dari catatan harian |
 | `sensor --port` | baca ESP32 (butuh hardware) |
 

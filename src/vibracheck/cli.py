@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -81,11 +82,65 @@ def build_parser() -> argparse.ArgumentParser:
                     help="status lampu saat ini (default: MERAH)")
     pf.add_argument("--semua", action="store_true", help="tampilkan semua dugaan kerusakan")
 
+    dt = sub.add_parser("data", help="kelola rekaman getaran sendiri (CSV) untuk melatih model")
+    dts = dt.add_subparsers(dest="data_cmd", required=True)
+
+    dt_add = dts.add_parser("tambah", help="daftarkan sebuah berkas CSV sebagai data latih")
+    dt_add.add_argument("berkas", help="berkas CSV hasil ekspor/ponsel/ESP32")
+    dt_add.add_argument("--label", required=True,
+                        help="kondisi mesin saat direkam: normal / unbalance / "
+                             "misalignment / bearing_fault / looseness")
+    dt_add.add_argument("--mesin", default="?", help="nama mesin (buat catatan)")
+    dt_add.add_argument("--fs", type=float, default=None,
+                        help="sample rate asli berkas (Hz). Kalau kosong, dipakai 1000 Hz")
+    dt_add.add_argument("--rpm", type=float, default=0.0,
+                        help="putaran mesin saat direkam (rev/menit) — penting buat fitur")
+    dt_add.add_argument("--sumbu", default="magnitudo",
+                        help="kolom mana yang dipakai: angka (0=pertama) atau 'magnitudo' "
+                             "(gabungan 3 sumbu, default)")
+    dt_add.add_argument("--satuan", default="g", choices=["g", "ms2", "biar"],
+                        help="satuan percepatan di berkas (default g)")
+    dt_add.add_argument("--jendela", type=float, default=2.0, help="panjang tiap potongan (detik)")
+    dt_add.add_argument("--catatan", default="")
+
+    dt_ls = dts.add_parser("list", help="lihat semua rekaman + apa yang masih kurang")
+    dt_ls.add_argument("--semua", action="store_true", help="tampilkan semua entri satu per satu")
+
+    dt_rm = dts.add_parser("hapus", help="buang satu rekaman (pakai id dari 'data list')")
+    dt_rm.add_argument("id", help="id rekaman, mis. normal-20261204-091500")
+
+    dt_rec = dts.add_parser("rekam", help="REKAM langsung dari ESP32/serial jadi berkas data")
+    dt_rec.add_argument("--label", required=True, help="kondisi mesin saat direkam")
+    dt_rec.add_argument("--port", default="/dev/ttyUSB0")
+    dt_rec.add_argument("--baud", type=int, default=115200)
+    dt_rec.add_argument("--fs", type=float, default=1000.0)
+    dt_rec.add_argument("--rpm", type=float, default=0.0)
+    dt_rec.add_argument("--detik", type=float, default=20.0, help="durasi per rekaman")
+    dt_rec.add_argument("--mesin", default="?")
+    dt_rec.add_argument("--ulang", type=int, default=1, help="rekam beberapa kali berturut")
+
     lp = sub.add_parser("laporan", help="buat laporan PKL (markdown) dari catatan harian")
     lp.add_argument("--siswa", default="(nama siswa)")
     lp.add_argument("--sekolah", default="(nama sekolah)")
     lp.add_argument("--pembimbing", default="(nama pembimbing)")
     lp.add_argument("--judul", default="Laporan Praktik Kerja Lapangan")
+
+    cc = sub.add_parser("cek-csv", help="analisa sebuah berkas rekaman (CSV) pakai model aktif")
+    cc.add_argument("berkas", help="berkas CSV hasil ekspor/ponsel/al-ukur")
+    cc.add_argument("--fs", type=float, default=None,
+                    help="sample rate (Hz). Kosongkan kalau ada kolom waktu di berkas")
+    cc.add_argument("--rpm", type=float, default=0.0, help="putaran mesin saat direkam")
+    cc.add_argument("--sumbu", default="magnitudo", help="angka indeks sumbu atau 'magnitudo'")
+    cc.add_argument("--satuan", default="g", choices=["g", "ms2", "biar"],
+                    help="satuan percepatan di berkas (default g)")
+
+    lt = sub.add_parser("latih", help="latih model dari rekaman sendiri (bukan simulasi)")
+    lt.add_argument("--min-sampel", type=int, default=5,
+                    help="minimal potongan per label (default 5)")
+
+    md = sub.add_parser("model", help="model aktif sekarang + cara ganti")
+    md.add_argument("--pakai-simulasi", action="store_true",
+                    help="buang model sendiri, kembali pakai model bawaan simulasi")
     lp.add_argument("--out", default="laporan-pkl.md", help="nama berkas keluaran")
     lp.add_argument("--contoh", action="store_true", help="pakai data contoh (untuk lihat hasilnya)")
     return p
@@ -106,6 +161,13 @@ def _langkah_berikutnya() -> str:
         "  3. python -m vibracheck baseline                ← lihat semua mesin\n"
         "\n" + legenda()
     )
+
+
+def _model_aktif(rpm: float, fs: float):
+    """Model dari rekaman sendiri kalau sudah dilatih, kalau tidak model simulasi."""
+    from .latih import muat_atau_simulasi
+
+    return muat_atau_simulasi(fs=fs, rpm=rpm)
 
 
 def _checks(fault: str, status: str = "", indent: str = "  ") -> str:
@@ -152,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
         from .detect import analyze
         from .lampu import baris, status_praktis
 
-        model = _model_rpm(args.rpm, args.fs)
+        model, sumber = _model_aktif(args.rpm, args.fs)
         sig = simulate(args.simulasi, 1.0, args.fs, args.rpm, args.severity, seed=args.seed)
         r = analyze(sig, args.fs, model, args.rpm)
         b = Baseline(nama_mesin=args.nama, rms_mm_s=round(r.rms_velocity_mm_s, 3),
@@ -173,10 +235,14 @@ def main(argv: list[str] | None = None) -> int:
         from .detect import analyze
         from .lampu import baris, status_praktis
 
-        model = _model_rpm(args.rpm, args.fs)
+        model, sumber = _model_aktif(args.rpm, args.fs)
         sig = simulate(args.simulasi, 1.0, args.fs, args.rpm, args.severity, seed=args.seed)
         r = analyze(sig, args.fs, model, args.rpm)
         b = load(args.nama)
+        if b is not None and sumber == "rekaman-sendiri":
+            print("\n  ⚠ ukuran 'sekarang' ini dari SIMULASI sementara model dilatih dari "
+                  "rekaman sendiri — skala beda. Angka RMS tetap berguna sebagai "
+                  "perbandingan, tapi jenis kerusakannya belum tentu tepat.")
         if b is None:
             print(f"\nBelum ada baseline untuk '{args.nama}'.")
             print(f"Rekam dulu:  python -m vibracheck rekam {args.nama!r}")
@@ -213,7 +279,6 @@ def main(argv: list[str] | None = None) -> int:
             readings.append(r)
             print(f"#{i + 1:02d} {r.line()}")
         p1 = to_csv(readings, args.csv)
-        Path = __import__("pathlib").Path
         Path("laporan_getaran.md").write_text(to_markdown(readings), encoding="utf-8")
         print(f"\n{verdict(readings)}\n\nCSV → {p1.resolve()}")
         return 0
@@ -233,10 +298,14 @@ def main(argv: list[str] | None = None) -> int:
         from .detect import analyze
         from .lampu import status_praktis
 
-        model = _model_rpm(args.rpm, args.fs)
+        model, sumber = _model_aktif(args.rpm, args.fs)
         sig = simulate(args.fault, 1.0, args.fs, args.rpm, args.severity, seed=args.seed)
         r = analyze(sig, args.fs, model, args.rpm)
-        print(f"Analisa: {args.fault} (severity {args.severity})")
+        print(f"Analisa: {args.fault} (severity {args.severity}) [model {sumber}]")
+        if sumber == "rekaman-sendiri":
+            print("  ⚠ Data di bawah SIMULASI, modelmu dilatih dari rekaman sendiri — "
+                  "skalanya beda, hasilnya belum tentu benar. Coba modelmu dengan "
+                  "berkas sungguhan:\n    python -m vibracheck cek-csv rekaman.csv --rpm 1750")
         print(r.line())
         print("   → " + " | ".join(r.notes))
         status = status_praktis(r.rms_velocity_mm_s)
@@ -256,7 +325,6 @@ def main(argv: list[str] | None = None) -> int:
             readings.append(r)
             print(f"#{i + 1:02d} {r.line()}")
         p1 = to_csv(readings, args.csv)
-        Path = __import__("pathlib").Path
         Path(args.md).write_text(to_markdown(readings), encoding="utf-8")
         print(f"\n{verdict(readings)}\n")
         from .lampu import status_praktis
@@ -266,6 +334,203 @@ def main(argv: list[str] | None = None) -> int:
               f"{_checks(worst.fault, status_praktis(worst.rms_velocity_mm_s))}\n")
         print(f"CSV   → {p1.resolve()}")
         print(f"Laporan → {Path(args.md).resolve()}")
+        return 0
+
+    if args.cmd == "data":
+        from . import rekaman
+        from .rekaman import LABEL_DAFTAR, kelebihan, hapus as _hapus_rek
+
+        # ---- data tambah ----
+        if args.data_cmd == "tambah":
+            try:
+                sumbu = args.sumbu
+                if sumbu.lower() != "magnitudo":
+                    sumbu = int(sumbu)
+            except ValueError:
+                print(f"--sumbu harus angka atau 'magnitudo', bukan '{args.sumbu}'")
+                return 2
+            try:
+                entri, peringatan = rekaman.tambah(
+                    args.berkas, args.label, mesin=args.mesin, fs=args.fs,
+                    rpm=args.rpm, sumbu=sumbu, jendela_s=args.jendela,
+                    satuan=args.satuan, catatan=args.catatan,
+                )
+            except (ValueError, FileNotFoundError) as exc:
+                print(f"Gagal menambah: {exc}")
+                return 2
+            print(f"Tersimpan: {entri.label} — {entri.n_jendela} potongan latih "
+                  f"(jendela {entri.jendela_s}s @ {entri.fs:.0f} Hz, satuan {entri.satuan})")
+            print(f"  id      : {entri.id}")
+            print(f"  mesin   : {entri.mesin}   RPM: {entri.rpm or '-'}   sumbu: {entri.sumbu}")
+            print(f"  berkas  : {entri.berkas}")
+            for w in peringatan:
+                print(f"  ⚠ {w}")
+            print(f"\nLangkah berikutnya: python -m vibracheck data list")
+            return 0
+
+        # ---- data list ----
+        if args.data_cmd == "list":
+            rows = rekaman.baca_manifest()
+            stat = rekaman.statistik(rows)
+            if not rows:
+                print("Belum ada rekaman sendiri. Alat masih pakai model SIMULASI.\n")
+                print("Mulai dengan 2 langkah:\n")
+                print("  1. Ekspor data getaran jadi CSV (ponsel / alat ukur / ESP32),")
+                print("     atau rekam langsung: python -m vibracheck data rekam --label normal")
+                print("  2. python -m vibracheck data tambah berkas.csv --label normal "
+                      "--mesin 'Nama Mesin' --rpm 1750")
+                print("\nUlangi untuk kondisi lain: " + ", ".join(LABEL_DAFTAR))
+                return 0
+            print(f"Rekaman sendiri: {len(rows)} berkas, {sum(stat.values())} potongan latih\n")
+            for l in sorted(stat):
+                tanda = "✓" if stat[l] >= 5 else "!"
+                print(f"  {tanda} {l:<14} {stat[l]:>4} potongan")
+            kb = kelebihan(stat, min_sampel=5)
+            print()
+            if kb["siap"]:
+                print(f"  siap dilatih : {', '.join(kb['siap'])}")
+            if kb["kurang_banyak"]:
+                print(f"  masih kurang : {', '.join(kb['kurang_banyak'])} (butuh 5+)")
+            if kb["belum_ada"]:
+                print(f"  belum direkam: {', '.join(kb['belum_ada'])}")
+            if len(kb["siap"]) >= 2:
+                print("\nBisa dilatih sekarang: python -m vibracheck latih")
+            if args.semua:
+                print("\nDaftar berkas:")
+                for r in sorted(rows, key=lambda x: x.waktu):
+                    print(f"  {r.id:<28} {r.label:<14} {r.mesin:<20} "
+                          f"{r.fs:.0f}Hz rpm={r.rpm or '-':<5} {Path(r.berkas).name}")
+            return 0
+
+        # ---- data hapus ----
+        if args.data_cmd == "hapus":
+            if _hapus_rek(args.id):
+                print(f"'{args.id}' dihapus. Sisa: {sum(rekaman.statistik().values())} potongan.")
+                print("Latih ulang supaya model ikut menyesuaian: python -m vibracheck latih")
+                return 0
+            print(f"id '{args.id}' tidak ditemukan. Lihat daftar: python -m vibracheck data list --semua")
+            return 1
+
+        # ---- data rekam (butuh hardware) ----
+        if args.data_cmd == "rekam":
+            from .capture import read_block, serial_available
+            from .rekaman import _waktu_stempel
+
+            if not serial_available():
+                print("pyserial belum terpasang. Jalankan: pip install pyserial")
+                print("Atau pakai CSV: python -m vibracheck data tambah <berkas.csv> --label ...")
+                return 2
+            n_sampel = int(args.fs * args.detik)
+            berhasil = 0
+            for i in range(1, args.ulang + 1):
+                print(f"\n[{i}/{args.ulang}] Merekam {args.detik:.0f}s dari {args.port} "
+                      f"({args.fs:.0f} Hz) — label: {args.label}")
+                try:
+                    block = read_block(args.port, args.baud, max_samples=n_sampel, fs=args.fs)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"  gagal: {exc}")
+                    continue
+                if len(block) < args.fs * args.detik * 0.5:
+                    print(f"  data terlalu sedikit ({len(block)} sampel) — dilewati")
+                    continue
+                tujuan = Path("/tmp") / f"vibracheck-rekam-{_waktu_stempel()}.csv"
+                tujuan.write_text(
+                    "ax,ay,az\n" + "\n".join(f"{v:.5f},{v:.5f},{v:.5f}" for v in block),
+                    encoding="utf-8",
+                )
+                entri, peringatan = rekaman.tambah(
+                    tujuan, args.label, mesin=args.mesin, fs=args.fs, rpm=args.rpm,
+                    sumbu="magnitudo", jendela_s=2.0, satuan="g",
+                    catatan=f"direkam serial {args.port}",
+                )
+                print(f"  ✓ {entri.n_jendela} potongan → id {entri.id}")
+                for w in peringatan:
+                    print(f"    ⚠ {w}")
+                berhasil += 1
+            print(f"\nSelesai: {berhasil} rekaman. Lanjut: python -m vibracheck data list")
+            return 0
+
+    if args.cmd == "latih":
+        from .latih import BelumCukupData, latih as _latih
+
+        try:
+            lap = _latih(min_sampel=args.min_sampel, verbose=True)
+        except BelumCukupData as exc:
+            print(exc)
+            return 1
+        print(f"\nModel dilatih dari data SENDIRI: {lap['n_potongan']} potongan, "
+              f"{lap['n_rekaman']} rekaman")
+        print("  label & jumlah potongan:")
+        for l, n in lap["label"].items():
+            print(f"    {l:<14} {n:>4}")
+        if lap.get("model_tersimpan"):
+            print(f"  model tersimpan → {lap['model_tersimpan']}")
+        print("\nMulai sekarang `analyze` & `bandingkan` otomatis memakai model INI.")
+        print("Kalau mau balik ke model simulasi: python -m vibracheck model --pakai-simulasi")
+        if lap["akurasi"] is not None and lap["akurasi"] < 0.7:
+            print("\nCatatan: akurasi di bawah 70%. Banyak kemungkinan labelnya kurang "
+                  "jelas atau rekamannya terlalu berbeda (mesin/RPM lain).")
+        return 0
+
+    if args.cmd == "model":
+        from .latih import hapus_model, info as _info_model
+
+        info = _info_model()
+        if args.pakai_simulasi:
+            if hapus_model():
+                print("Model sendiri dihapus. Kembali ke model SIMULASI.")
+            else:
+                print("Tidak ada model sendiri — memang sudah pakai simulasi.")
+            return 0
+        if not info["ada"]:
+            print("Model aktif : SIMULASI (bawaan, belum ada rekaman sendiri)")
+            print("\nBuat model sendiri:")
+            print("  python -m vibracheck data tambah berkas.csv --label normal --rpm 1750")
+            print("  python -m vibracheck data list")
+            print("  python -m vibracheck latih")
+            return 0
+        meta = info["meta"] or {}
+        print("Model aktif : REKAMAN SENDIRI")
+        print(f"  dibuat    : {meta.get('dibuat', '-')}")
+        print(f"  sumber    : {meta.get('sumber', '-')}")
+        print(f"  sampel    : {meta.get('n_sampel', '-')} potongan "
+              f"({meta.get('n_rekaman', '-')} rekaman)")
+        print(f"  akurasi   : {meta.get('akurasi') if meta.get('akurasi') is not None else 'belum bisa diuji'}")
+        print(f"  kelas     : {', '.join(info['kelas'])}")
+        print(f"  berkas    : {info['berkas']}")
+        return 0
+
+    if args.cmd == "cek-csv":
+        from .detect import analyze
+        from .lampu import baris, status_praktis
+        from .rekaman import baca_csv, konversi, potong
+
+        model, sumber = _model_aktif(args.rpm or 1500.0, args.fs or 1000.0)
+        try:
+            sig, fs = baca_csv(args.berkas, sumbu=args.sumbu, fs=args.fs)
+        except (ValueError, FileNotFoundError) as exc:
+            print(f"Gagal membaca berkas: {exc}")
+            return 2
+        sig = konversi(sig, args.satuan)
+        windows = potong(sig, fs, detik=2.0)
+        if not windows:
+            print(f"Berkas terlalu pendek untuk dianalisa ({len(sig)} sampel @ {fs:.0f} Hz).")
+            return 2
+        print(f"Analisa: {Path(args.berkas).name}  [model {sumber}]")
+        print(f"  {len(sig)} sampel @ {fs:.0f} Hz  →  {len(windows)} potongan diukur\n")
+        hasil = [analyze(w, fs, model, args.rpm or None) for w in windows]
+        rms_all = [r.rms_velocity_mm_s for r in hasil]
+        print(f"  RMS getaran : {min(rms_all):.2f} – {max(rms_all):.2f} mm/s (tertinggi dipakai)")
+        worst = max(hasil, key=lambda r: r.rms_velocity_mm_s)
+        print(f"  {baris(worst.rms_velocity_mm_s, worst.fault, worst.confidence)}")
+        print("  → " + " | ".join(dict.fromkeys(worst.notes)))
+        hitung: dict[str, int] = {}
+        for r in hasil:
+            hitung[r.fault] = hitung.get(r.fault, 0) + 1
+        print("\n  Sebaran hasil per potongan:")
+        for f, n in sorted(hitung.items(), key=lambda kv: -kv[1]):
+            print(f"    {f:<16} {n:>3} ({n/len(hasil):.0%})")
+        print(f"\nYang harus dilakukan:\n{_checks(worst.fault, status_praktis(worst.rms_velocity_mm_s))}")
         return 0
 
     if args.cmd == "perbaikan":
@@ -286,7 +551,6 @@ def main(argv: list[str] | None = None) -> int:
         rows = isi_log_demo() if args.contoh else None
         md = buat_laporan(judul=args.judul, siswa=args.siswa,
                           sekolah=args.sekolah, pembimbing=args.pembimbing, rows=rows)
-        from pathlib import Path as _P
 
         out = _P(args.out)
         out.write_text(md, encoding="utf-8")
