@@ -25,6 +25,15 @@ class VibrationModel:
         self.prior_: dict[str, float] = {}
         self.feature_names: list[str] = []
         self.scaling_: tuple[np.ndarray, np.ndarray] | None = None  # (mean, std)
+        # keterangan model — penting biat orang tahu model ini dari data siapa
+        self.meta: dict[str, object] = {
+            "sumber": "simulasi",     # simulasi | rekaman-sendiri
+            "fs": 0.0,
+            "rpm": 0.0,
+            "n_sampel": 0,
+            "akurasi": None,
+            "dibuat": "",
+        }
 
     # ---------------------------------------------------------------- latih
     def fit(self, signals: list[np.ndarray], labels: list[str], fs: float, rpm: float | None = None) -> None:
@@ -55,7 +64,73 @@ class VibrationModel:
             # distandarkan (varian total ≈ 1), jadi 0.05 masih ketat.
             self.var_[cls] = np.maximum(Xc.var(axis=0), 0.05)
             self.prior_[cls] = float(Xc.shape[0]) / n_total
+        self.meta.update({
+            "sumber": "simulasi",
+            "fs": float(fs or 0.0),
+            "rpm": float(rpm or 0.0),
+            "n_sampel": int(n_total),
+        })
         return self
+
+    # -------------------------------------------------- simpan / muat model
+    def simpan(self, path, meta: dict[str, object] | None = None) -> None:
+        """Simpan model ke JSON (tanpa pickle: aman dibuka & diperiksa manusia).
+
+        Kenapa JSON bukan pickle: berkas laporan bisa dibaca guru/pembimbing
+        tanpa menjalankan Python, dan tidak berisiko eksekusi kode sembarangan.
+        """
+        import json
+        from datetime import datetime
+        from pathlib import Path
+
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        if meta:
+            self.meta.update(meta)
+        self.meta.setdefault("dibuat", "")
+        if not self.meta.get("dibuat"):
+            self.meta["dibuat"] = datetime.now().isoformat(timespec="seconds")
+        payload = {
+            "meta": self.meta,
+            "classes": self.classes_,
+            "feature_names": self.feature_names,
+            "mean": {c: [float(v) for v in self.mean_[c]] for c in self.classes_},
+            "var": {c: [float(v) for v in self.var_[c]] for c in self.classes_},
+            "prior": {c: float(self.prior_[c]) for c in self.classes_},
+            "scaling": (
+                [float(v) for v in self.scaling_[0]],
+                [float(v) for v in self.scaling_[1]],
+            ) if self.scaling_ is not None else None,
+        }
+        Path(path).write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+
+    @classmethod
+    def muat(cls, path) -> "VibrationModel":
+        """Muat model yang sudah dilatih (hasil `latih`)."""
+        import json
+        from pathlib import Path
+
+        p = Path(path)
+        if not p.exists():
+            raise FileNotFoundError(
+                f"model belum ada: {p}\n"
+                "Latih dulu: python -m vibracheck latih"
+            )
+        data = json.loads(p.read_text(encoding="utf-8"))
+        m = cls()
+        m.classes_ = list(data["classes"])
+        m.feature_names = list(data["feature_names"])
+        m.mean_ = {c: np.array(v, dtype=float) for c, v in data["mean"].items()}
+        m.var_ = {c: np.array(v, dtype=float) for c, v in data["var"].items()}
+        m.prior_ = {c: float(v) for c, v in data["prior"].items()}
+        if data["scaling"]:
+            m.scaling_ = (
+                np.array(data["scaling"][0], dtype=float),
+                np.array(data["scaling"][1], dtype=float),
+            )
+        m.meta.update(data.get("meta", {}))
+        return m
 
     # ------------------------------------------------------------- prediksi
     def _log_likelihood(self, x: np.ndarray, cls: str) -> float:
@@ -78,12 +153,23 @@ class VibrationModel:
         tot = sum(exps.values())
         probs = {c: float(v / tot) for c, v in exps.items()}
 
+        # ---- seberapa "jauh" data ini dari semua kelas yang pernah dilihat ----
+        # Ini penting: Naive Bayes SELALU memilih yang terbaik dari yang dia
+        # kenal. Kalau mesin mengalami kerusakan yang belum pernah direkam,
+        # dia tetap akan menyebut nama kelas lama dengan percaya diri.
+        # 'jarak' dipakai untuk menandai kasus seperti itu.
+        jarak = min(
+            float(np.sqrt(np.mean(((x - self.mean_[c]) ** 2) / self.var_[c])))
+            for c in self.classes_
+        )
+
         ranked = sorted(probs.items(), key=lambda kv: kv[1], reverse=True)
         return {
             "fault": ranked[0][0],
             "confidence": round(ranked[0][1], 4),
             "probabilities": {c: round(p, 4) for c, p in ranked},
             "runner_up": ranked[1][0] if len(ranked) > 1 else None,
+            "jarak": round(jarak, 3),
         }
 
     # ---------------------------------------------------------- diagnosa rule
