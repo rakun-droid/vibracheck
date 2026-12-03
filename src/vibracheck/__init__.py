@@ -13,12 +13,14 @@ Dibuat untuk PKL SMK Teknik Mesin. Tanpa dependency eksternal — hanya numpy.
 
 from .features import extract, rms, peak, crest_factor, kurtosis
 from .iso10816 import zone, severity_label
+from .lampu import baris, legenda, pesan, status_praktis
 from .model import VibrationModel
 from .simulate import simulate, FAULTS
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
     "extract", "rms", "peak", "crest_factor", "kurtosis",
     "zone", "severity_label",
+    "baris", "legenda", "pesan", "status_praktis",
     "VibrationModel", "simulate", "FAULTS",
 ]

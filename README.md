@@ -31,7 +31,7 @@ python -m vibracheck standar
 # 2. DEMO: alat mengukur 5 kondisi mesin (tanpa sensor!)
 python -m vibracheck demo
 
-# 3. analisa satu jenis kerusakan
+# 3. analisa satu jenis kerusakan + dikasih tahu langkah fisik apa yang dicoba
 python -m vibracheck analyze bearing_fault --severity 0.9
 
 # 4. pantau 20 jendela + simpan CSV & laporan Markdown
@@ -39,14 +39,38 @@ python -m vibracheck watch --fault looseness --windows 20 \
       --csv hasil.csv --md laporan.md
 ```
 
+### Alur bengkel sehari-hari (lebih penting dari demo)
+
+Ini inti pemakaian nyata: **bandingkan dengan ukuran awal, bukan angka tunggal.**
+
+```bash
+# pertama kali mesin dikenali → simpan ukuran awal (baseline)
+python -m vibracheck rekam 'Mesin Bubut 1'
+
+# besok/lusa → ukur lagi, alat langsung bilang naik berapa persen
+python -m vibracheck bandingkan 'Mesin Bubut 1'
+
+# lihat semua mesin yang sudah punya ukuran awal
+python -m vibracheck baseline
+
+# alat bilang MERAH/BURUK? terjemahan jadi langkah perbaikan
+python -m vibracheck perbaikan looseness --status MERAH
+
+# buat laporan PKL sekaligus (siap dibuka di Word/Google Docs)
+python -m vibracheck laporan --siswa "Nama Kamu" --sekolah "SMK ..." \
+        --pembimbing "Bpk/Ibu ..." --out laporan-pkl.md
+```
+
+Panduan satu halaman yang bisa ditempel di bengkel: **[PANDUAN-PRAKTEK.md](PANDUAN-PRAKTEK.md)**
+
 Hasil demo (nyata dari mesin ini):
 
 ```
-normal         → [A✅] SEHAT      | normal        ( 99.7%) | RMS  0.68 mm/s
-unbalance      → [D⚠️ ] BERMASALAH | unbalance     (100.0%) | RMS  4.13 mm/s
-misalignment   → [C⚠️ ] BERMASALAH | misalignment  (100.0%) | RMS  2.58 mm/s
-bearing_fault  → [B⚠️ ] PERLU DICEK | bearing_fault (100.0%) | RMS  1.57 mm/s
-looseness      → [D⚠️ ] BERMASALAH | looseness     (100.0%) | RMS  3.10 mm/s
+normal         → [A OK] SEHAT      | normal        (99.7%) | RMS  0.68 mm/s
+unbalance      → [D ! ] BERMASALAH | unbalance     (100.0%) | RMS  4.13 mm/s
+misalignment   → [C ! ] BERMASALAH | misalignment  (100.0%) | RMS  2.58 mm/s
+bearing_fault  → [B ! ] PERLU DICEK | bearing_fault (100.0%) | RMS  1.57 mm/s
+looseness      → [D ! ] BERMASALAH | looseness     (100.0%) | RMS  3.10 mm/s
 ```
 
 Akurasi pada data uji: **96%** — detailnya ada di bagian *Kejujuran hasil*.
@@ -160,24 +184,47 @@ Artinya: alat ini **jujur menunjukkan status "perlu dicek"** alih-alih mengarang
 src/vibracheck/
   features.py    fitur getaran + FFT (inti sainsnya)
   iso10816.py    zona ISO 10816 & saran perbaikan
+  lampu.py       status praktis 🟢 HIJAU / 🟡 KUNING / 🔴 MERAH (tanpa teori)
+  baseline.py    rekam ukuran awal + bandingkan (verdict buruk/perhatikan/stabil)
+  perbaikan.py   checklist fisik per jenis kerusakan (bahasa tukang bengkel)
+  laporan.py     generator laporan PKL markdown dari catatan harian
   simulate.py    simulasi 5 jenis kerusakan (tanpa hardware)
   model.py       Gaussian Naive Bayes dari nol + diagnosa aturan
   detect.py      sambung semuanya → SEHAT/PERLU DICEK/BERMASALAH
   capture.py     baca dari ESP32 (opsional)
   report.py      laporan CSV + Markdown untuk guru PKL
   cli.py         perintah `python -m vibracheck …`
-tests/           16 tes (cara menghitung RMS, kurtosis, FFT, urutan zona ISO,
-                 dan jaminan "mesin sehat tidak boleh dilaporkan rusak")
+tests/           49 tes: RMS, kurtosis, FFT, urutan zona ISO, ambang lampu,
+                 rasio baseline, checklist perbaikan, dan jaminan
+                 "mesin sehat tidak boleh dilaporkan rusak"
 firmware/        sketch Arduino ESP32 + MPU6050
+PANDUAN-PRAKTEK.md  satu halaman, bisa ditempel di dekat mesin
 ```
+
+## Semua perintah
+
+| Perintah | Fungsi |
+|---|---|
+| `standar` | ambang ISO 10816 (A/B/C/D) |
+| `demo` | alat mengukur 5 kondisi mesin (simulasi) |
+| `analyze <fault>` | analisa satu jenis kerusakan + langkah perbaikan |
+| `watch` | pantau 20 jendela + simpan CSV & Markdown |
+| `coba-semua --n` | uji akurasi model |
+| `rekam '<mesin>'` | **simpan ukuran awal** (baseline) |
+| `bandingkan '<mesin>'` | **ukur lagi & lihat naik berapa %** |
+| `baseline` | daftar mesin yang sudah punya ukuran awal |
+| `perbaikan <fault>` | checklist fisik perbaikan |
+| `laporan` | **laporan PKL otomatis** dari catatan harian |
+| `sensor --port` | baca ESP32 (butuh hardware) |
 
 ## Jalankan tes
 
 ```bash
-PYTHONPATH=src python -m pytest tests/ -q      # 16 tes
+python3 run_tests.py                     # 49 tes, tanpa perlu install apa pun
+PYTHONPATH=src python -m pytest tests/ -q  # kalau pytest tersedia
 ```
 
-Kalau `pytest` tidak ada, pakai runner mini di repo ini (jalan tanpa install).
+Runner mini `run_tests.py` dipakai karena komputer sekolah belum punya pytest.
 
 ## Lisensi
 

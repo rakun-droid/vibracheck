@@ -49,8 +49,9 @@ class Reading:
         return "BERMASALAH"
 
     def line(self) -> str:
+        tanda = "OK" if self.is_healthy else "!"
         return (
-            f"[{self.iso_zone}{'✅' if self.is_healthy else '⚠️ '}] "
+            f"[{self.iso_zone} {tanda}] "
             f"{self.status:<10} | {self.fault:<13} ({self.confidence:5.1%}) | "
             f"RMS {self.rms_velocity_mm_s:5.2f} mm/s"
         )
