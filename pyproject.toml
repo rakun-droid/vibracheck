@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vibracheck"
+version = "0.1.0"
+description = "Deteksi dini masalah mesin dari getaran — unbalance, misalignment, bearing fault — sesuai ISO 10816"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "raihanid" }]
+keywords = ["vibration", "predictive-maintenance", "smk", "teknik-mesin", "iso-10816", "pkl"]
+dependencies = ["numpy>=1.24"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Intended Audience :: Education",
+]
+
+[project.optional-dependencies]
+hardware = ["pyserial>=3.5"]
+
+[project.scripts]
+vibracheck = "vibracheck.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
